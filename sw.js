@@ -1,4 +1,4 @@
-const CACHE_NAME = "yadavar-ghors-v3";
+const CACHE_NAME = "yadavar-ghors-v4";
 const APP_SHELL = [
   "./index.html",
   "./styles.css",
@@ -31,17 +31,34 @@ self.addEventListener("fetch", event => {
     const url = new URL(request.url);
     const scope = new URL(self.registration.scope);
     if (url.origin === scope.origin && (url.pathname === scope.pathname || url.pathname === scope.pathname + "index.html")) {
-      event.respondWith((async () => {
-        const cache = await caches.open(CACHE_NAME);
-        return await cache.match("./index.html") || fetch(request);
-      })());
+      event.respondWith(networkFirst(request.url, new URL("./index.html", scope).href));
     }
     return;
   }
   if (SHELL_URLS.has(request.url)) {
-    event.respondWith(caches.open(CACHE_NAME).then(async cache => await cache.match(request) || fetch(request)));
+    event.respondWith(/\.(?:woff2|png)$/.test(request.url) ? cacheFirst(request) : networkFirst(request, request.url));
   }
 });
+
+async function networkFirst(request, cacheKey) {
+  const cache = await caches.open(CACHE_NAME);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch(request, { signal: controller.signal, cache: "no-cache" });
+    if (response.ok) await cache.put(cacheKey, response.clone());
+    return response;
+  } catch {
+    return await cache.match(cacheKey) || Response.error();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE_NAME);
+  return await cache.match(request) || fetch(request);
+}
 
 function showReminder(data) {
   return self.registration.showNotification(data.title || "یادآور قرص", {

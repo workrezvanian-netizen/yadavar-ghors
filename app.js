@@ -6,8 +6,8 @@ const DEVICE_KEY = "yadavar-ghors-device-id";
 const PUSH_URL = "https://yadavar-ghors2.work-rezvanian.workers.dev";
 const VAPID_KEY = "BPcBeuAL42Qzv7ydr2_qYKb1Iky8rXI0C7tNymhm0Ef3JDLwjYr2PNVhoTXaXJP0KV45Zk69SPTl143j8ws7HHE";
 const COLORS = [
-  ["#7452d5", "بنفش"], ["#168575", "سبز"], ["#bb5a40", "مرجانی"],
-  ["#3c69bb", "آبی"], ["#a26a20", "کهربایی"], ["#9a4f86", "ارغوانی"]
+  ["#6a45ff", "بنفش"], ["#13a37f", "سبز"], ["#f0686a", "مرجانی"], ["#3d7cf2", "آبی"],
+  ["#f2a33a", "کهربایی"], ["#d64fa0", "ارغوانی"], ["#0ea5b7", "فیروزه‌ای"]
 ];
 const DAYS = [
   [6, "ش", "شنبه"], [0, "ی", "یکشنبه"], [1, "د", "دوشنبه"], [2, "س", "سه‌شنبه"],
@@ -24,7 +24,11 @@ const PERIODS = [
   { end: "21:00", title: "عصر", icon: "sunset" },
   { end: "24:00", title: "شب", icon: "moon" }
 ];
+const FILTERS = ["all", "pending", "taken"];
 const dateFormat = new Intl.DateTimeFormat("fa-IR", { weekday: "long", day: "numeric", month: "long" });
+const weekdayFormat = new Intl.DateTimeFormat("fa-IR", { weekday: "long" });
+const dayNumberFormat = new Intl.DateTimeFormat("fa-IR", { day: "numeric" });
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const get = id => document.getElementById(id);
 const fa = value => String(value).replace(/[0-9]/g, digit => "۰۱۲۳۴۵۶۷۸۹"[digit]);
 const pad = number => String(number).padStart(2, "0");
@@ -36,6 +40,15 @@ const validColor = color => typeof color === "string" && /^#[\da-f]{6}$/i.test(c
 const timesOf = med => Array.isArray(med.times) ? [...new Set(med.times.filter(isTime))].sort() : [];
 const daysOf = med => Array.isArray(med.days) ? med.days : DAYS.map(([day]) => day);
 const activeOn = (med, date) => daysOf(med).includes(date.getDay());
+const parseDay = key => {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(year, month - 1, day);
+};
+const minutesOf = time => {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+};
+const minutesNow = date => date.getHours() * 60 + date.getMinutes();
 const ESCAPE = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escape = value => String(value ?? "").replace(/[&<>"']/g, character => ESCAPE[character]);
 
@@ -57,6 +70,8 @@ const ICONS = {
   moon: '<path d="M20 15.1A8.4 8.4 0 0 1 8.9 4a8.6 8.6 0 1 0 11.1 11.1Z"/>',
   sunset: '<path d="M3 17h18M5 21h14M7 17a5 5 0 0 1 10 0M12 3v5m-2-2 2 2 2-2M4 10l2 2m14-2-2 2"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18h1.7a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1-2.6H18a3 3 0 0 0 3-3 9 9 0 0 0-9-9Z"/><path d="M7.2 11h.01m2.8-4h.01m4.5.3h.01m2.7 4h.01"/>',
+  sparkle: '<path d="M12 3.5 13.9 10l6.6 2-6.6 2L12 20.5 10.1 14 3.5 12l6.6-2L12 3.5Z"/>',
+  note: '<path d="M6 3.5h9l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5ZM9 12h6m-6 4h4"/>',
   tablet: '<circle cx="12" cy="12" r="8"/><path d="m6.5 17.5 11-11"/>',
   oval: '<ellipse cx="12" cy="12" rx="9" ry="5.5"/><path d="M12 6.5v11"/>',
   syrup: '<path d="M9 3h6v4l3 4v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-8l3-4V3Zm0 4h6m-9 7h12"/>',
@@ -64,6 +79,7 @@ const ICONS = {
   shot: '<path d="m15 4 5 5m-1-4-2 2m-5 1 4 4-7 7H5v-4l7-7ZM5 19l-2 2m6-10 2 2"/>'
 };
 ICONS.capsule = ICONS.pill;
+const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="m6 12.5 4 4 8-9"/></svg>';
 
 function icon(name) {
   const path = Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS.tablet;
@@ -114,13 +130,28 @@ let draft;
 let deleteId;
 let toastTimer;
 let restoreFocusId;
+let selectedDay = null;
+let animateList = true;
+let poppedKey = null;
+let heroSignature;
+let shownPercent = 0;
+let percentFrame;
 
-function showToast(message) {
+function haptic(pattern) {
+  if (reduceMotion.matches || !("vibrate" in navigator)) return;
+  try {
+    navigator.vibrate(pattern);
+  } catch {
+    /* Vibration is optional. */
+  }
+}
+
+function showToast(message, iconName = "check") {
   const toast = get("toast");
-  toast.textContent = message;
+  toast.innerHTML = (iconName ? icon(iconName) : "") + `<span>${escape(message)}</span>`;
   toast.classList.add("visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("visible"), 3200);
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2800);
 }
 
 function dosesFor(date) {
@@ -135,72 +166,189 @@ function medIcon(med) {
   return `<span class="med-icon" style="--med-color:${color}">${icon(med.shape)}</span>`;
 }
 
-function renderNext(doses, now) {
-  const pending = doses.filter(dose => !dose.taken);
-  const time = clockTime(now);
-  const next = pending.find(dose => dose.time >= time) || pending[0];
-  let title = "هنوز نوبتی نداری";
-  let label = "نوبت بعدی";
-  let marker = "clock";
-  let copy = "اولین دارو را اضافه کن تا نوبت‌های مصرفت اینجا نمایش داده شود.";
-  let action = `<button class="button next-action" type="button" data-open="med">افزودن اولین دارو${icon("arrow")}</button>`;
-
-  if (next) {
-    title = escape(next.med.name);
-    label = next.time < time ? "نوبت ثبت‌نشده" : next.time === time ? "زمان مصرف" : label;
-    copy = `<bdi class="next-time">${fa(next.time)}</bdi>${escape(next.med.dosage)}`;
-    action = `<button class="button next-action" type="button" data-show-dose="${escape(next.key)}">نمایش نوبت${icon("arrow")}</button>`;
-  } else if (doses.length) {
-    title = "همهٔ نوبت‌ها ثبت شد";
-    label = "برنامهٔ امروز";
-    marker = "check";
-    copy = "مصرف همهٔ داروهای امروز را ثبت کردی.";
-    action = "";
-  } else if (meds.length) {
-    title = "امروز نوبتی نداری";
-    copy = "ساعت و روزهای مصرف در فهرست داروها در دسترس است.";
-    action = `<a class="button next-action" href="#meds">مشاهدهٔ داروها${icon("arrow")}</a>`;
-  }
-
-  get("next-content").innerHTML = `<p class="next-kicker">${icon(marker)}${label}</p>
-    <h2 class="next-title">${title}</h2><p class="next-copy">${copy}</p>${action}`;
+function emptyArt() {
+  return '<div class="empty-art" aria-hidden="true"><i class="capsule capsule-peach"></i><i class="capsule capsule-lavender"></i></div>';
 }
 
-function renderSchedule(doses, now) {
+function greeting(now) {
+  const hour = now.getHours();
+  return hour < 5 ? "شب بخیر" : hour < 12 ? "صبح بخیر" : hour < 17 ? "ظهر بخیر" : hour < 20 ? "عصر بخیر" : "شب بخیر";
+}
+
+function duration(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours && fa(hours) + " ساعت", rest && fa(rest) + " دقیقه"].filter(Boolean).join(" و ");
+}
+
+function relative(diff) {
+  if (diff === 0) return "همین حالا";
+  return diff > 0 ? duration(diff) + " دیگر" : duration(-diff) + " گذشته";
+}
+
+function countUp(node, target) {
+  cancelAnimationFrame(percentFrame);
+  const from = shownPercent;
+  shownPercent = target;
+  if (reduceMotion.matches || from === target) {
+    node.textContent = fa(target);
+    return;
+  }
+  const start = performance.now();
+  const step = time => {
+    const progress = Math.min(1, (time - start) / 900);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    node.textContent = fa(Math.round(from + (target - from) * eased));
+    if (progress < 1) percentFrame = requestAnimationFrame(step);
+  };
+  percentFrame = requestAnimationFrame(step);
+}
+
+function renderWeek(now) {
+  const todayKey = dateKey(now);
+  const activeKey = selectedDay || todayKey;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 1) % 7);
+  get("week-strip").innerHTML = DAYS.map(([, short, title], index) => {
+    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
+    const key = dateKey(date);
+    const doses = dosesFor(date);
+    const done = doses.filter(dose => dose.taken).length;
+    const future = key > todayKey;
+    const ratio = doses.length && !future ? done / doses.length : 0;
+    const classes = ["week-day", key === todayKey && "is-today", key === activeKey && "is-active",
+      future && "is-future", doses.length && ratio === 1 && "is-complete"].filter(Boolean).join(" ");
+    const summary = doses.length && !future ? `، ${fa(done)} از ${fa(doses.length)} نوبت` : "";
+    return `<button type="button" class="${classes}" data-select-day="${key}" aria-pressed="${key === activeKey}" aria-label="${title} ${dayNumberFormat.format(date)}${summary}">
+      <span class="week-name" aria-hidden="true">${short}</span>
+      <span class="week-ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="ring-track" cx="18" cy="18" r="15.5" pathLength="100"/><circle class="ring-fill${ratio ? "" : " is-zero"}" cx="18" cy="18" r="15.5" pathLength="100" style="stroke-dashoffset:${100 - ratio * 100}"/></svg><span class="week-num">${dayNumberFormat.format(date)}</span></span>
+    </button>`;
+  }).join("");
+}
+
+function renderHero(now) {
+  const doses = dosesFor(now);
+  const pending = doses.filter(dose => !dose.taken);
+  const current = minutesNow(now);
+  const missed = pending.filter(dose => minutesOf(dose.time) < current);
+  const recent = missed.filter(dose => current - minutesOf(dose.time) <= 90).pop();
+  const next = recent || pending.find(dose => minutesOf(dose.time) >= current) || missed[missed.length - 1];
+  let state;
+  let html;
+
+  if (next) {
+    const diff = minutesOf(next.time) - current;
+    state = diff < 0 ? "late" : diff <= 5 ? "due" : "next";
+    const label = { late: "نوبت ثبت‌نشده", due: "وقت مصرف", next: "نوبت بعدی" }[state];
+    html = `<p class="hero-chip">${icon(state === "late" ? "clock" : "bell")}${label}</p>
+      <h2 class="hero-title">${escape(next.med.name)}</h2>
+      <p class="hero-meta">${next.med.dosage ? `<span>${escape(next.med.dosage)}</span>` : ""}<span>${relative(diff)}</span></p>
+      <div class="hero-foot"><time class="hero-time" datetime="${next.time}">${fa(next.time)}</time>
+        <button class="hero-action" type="button" data-dose="${escape(next.key)}">${icon("check")}ثبت مصرف</button></div>`;
+  } else if (doses.length) {
+    state = "done";
+    html = `<p class="hero-chip">${icon("sparkle")}برنامهٔ امروز</p>
+      <h2 class="hero-title">همهٔ نوبت‌ها ثبت شد</h2>
+      <p class="hero-copy">آفرین! مصرف همهٔ داروهای امروز را ثبت کردی.</p>`;
+  } else if (meds.length) {
+    state = "free";
+    html = `<p class="hero-chip">${icon("calendar")}امروز</p>
+      <h2 class="hero-title">امروز نوبتی نداری</h2>
+      <p class="hero-copy">برنامهٔ کامل داروها در بخش داروها در دسترس است.</p>
+      <div class="hero-foot"><a class="hero-action" href="#meds">مشاهدهٔ داروها${icon("arrow")}</a></div>`;
+  } else {
+    state = "empty";
+    html = `<p class="hero-chip">${icon("sparkle")}شروع</p>
+      <h2 class="hero-title">به یادآور قرص خوش آمدی</h2>
+      <p class="hero-copy">اولین دارو را اضافه کن تا یادآوری‌ها شروع شوند.</p>
+      <div class="hero-foot"><button class="hero-action" type="button" data-open="med">${icon("plus")}افزودن اولین دارو</button></div>`;
+  }
+
+  const content = get("next-content");
+  const signature = state + (next ? next.key : "");
+  get("hero").dataset.state = state;
+  content.innerHTML = html;
+  if (heroSignature !== undefined && heroSignature !== signature && !reduceMotion.matches) {
+    content.classList.remove("swap");
+    void content.offsetWidth;
+    content.classList.add("swap");
+  }
+  heroSignature = signature;
+}
+
+function renderProgress(date, now) {
+  const doses = dosesFor(date);
+  const taken = doses.filter(dose => dose.taken).length;
+  const percent = doses.length ? Math.round(taken / doses.length * 100) : 0;
+  const key = dateKey(date);
+  const todayKey = dateKey(now);
+  const ring = get("progress-ring");
+  ring.classList.toggle("is-empty", percent === 0);
+  ring.classList.toggle("is-complete", percent === 100);
+  ring.setAttribute("aria-valuenow", percent);
+  get("progress-fill").style.strokeDashoffset = 100 - percent;
+  countUp(get("progress-percent"), percent);
+  get("progress-title").textContent = key === todayKey ? "پیشرفت امروز" : "پیشرفت " + weekdayFormat.format(date);
+  get("progress-count").innerHTML = `${fa(taken)} <small>از ${fa(doses.length)} نوبت</small>`;
+  let message;
+  if (!doses.length) message = "برای این روز نوبتی ثبت نشده.";
+  else if (key > todayKey) message = "هنوز زمان این روز نرسیده.";
+  else if (percent === 100) message = "عالی! همهٔ نوبت‌ها کامل شد.";
+  else if (key < todayKey) message = "چند نوبت در این روز ثبت نشده.";
+  else if (percent === 0) message = "روزت را با اولین نوبت شروع کن.";
+  else if (percent < 50) message = "شروع خوبی بود، ادامه بده.";
+  else message = "عالی پیش می‌روی، چیزی نمانده!";
+  get("progress-summary").textContent = message;
+  get("total-done").textContent = fa(taken);
+  get("total-remaining").textContent = fa(doses.length - taken);
+}
+
+function renderSchedule(date, now) {
   const list = get("dose-list");
   const focusedKey = list.contains(document.activeElement) ? document.activeElement.dataset.dose : null;
+  const doses = dosesFor(date);
+  const todayKey = dateKey(now);
+  const key = dateKey(date);
+  const relation = key < todayKey ? "past" : key > todayKey ? "future" : "today";
+  const current = minutesNow(now);
+  const taken = doses.filter(dose => dose.taken).length;
   const filtered = doses.filter(dose => filter === "all" || dose.taken === (filter === "taken"));
-  const time = clockTime(now);
-  get("schedule-count").textContent = fa(doses.length) + " نوبت برنامه‌ریزی‌شده";
+  get("schedule-title").textContent = relation === "today" ? "نوبت‌های امروز" : "نوبت‌های " + weekdayFormat.format(date);
+  get("schedule-count").textContent = doses.length ? `${fa(taken)} از ${fa(doses.length)} ثبت‌شده` : "";
+  get("filters").style.setProperty("--idx", FILTERS.indexOf(filter));
   document.querySelectorAll("[data-filter]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
   });
 
   if (!filtered.length) {
-    const title = doses.length === 0 ? "فهرست نوبت‌ها خالی است" :
+    const title = !meds.length ? "فهرست نوبت‌ها خالی است" : !doses.length ? "نوبتی برای این روز نیست" :
       filter === "taken" ? "هنوز مصرفی ثبت نشده" : "نوبتی در انتظار نیست";
-    const copy = doses.length === 0 && !meds.length ? "بعد از افزودن دارو، نوبت‌های امروز را اینجا می‌بینی." :
-      doses.length === 0 ? "برای امروز ساعتی در برنامهٔ داروها ثبت نشده است." : "";
-    list.innerHTML = `<div class="empty-state"><span class="empty-icon" data-icon="calendar" aria-hidden="true">${svg(ICONS.calendar)}</span>
-      <h3>${title}</h3>${copy ? `<p>${copy}</p>` : ""}</div>`;
+    const copy = !meds.length ? "بعد از افزودن دارو، نوبت‌هایت را اینجا می‌بینی." :
+      !doses.length ? "برای این روز ساعتی در برنامهٔ داروها ثبت نشده است." :
+      filter === "taken" ? "با زدن دکمهٔ تیک، مصرف هر نوبت را ثبت کن." : "همهٔ نوبت‌های این روز ثبت شده‌اند.";
+    list.innerHTML = `<div class="empty${animateList ? " enter" : ""}">${emptyArt()}<h3>${title}</h3><p>${copy}</p>
+      ${meds.length ? "" : `<button class="button button-primary" type="button" data-open="med">${icon("plus")}افزودن دارو</button>`}</div>`;
   } else {
+    let order = 0;
     list.innerHTML = PERIODS.map((period, index) => {
       const entries = filtered.filter(dose => dose.period === index);
       if (!entries.length) return "";
-      return `<section class="dose-group"><h3 class="group-heading">${icon(period.icon)}${period.title}</h3>
+      return `<section class="dose-group"><h3 class="group-heading">${icon(period.icon)}${period.title}<span class="group-count">${fa(entries.length)}</span></h3>
         ${entries.map(dose => {
-          const { med, taken } = dose;
-          const status = taken ? "مصرف‌شده" : dose.time < time ? "گذشته" : dose.time === time ? "زمان مصرف" : "در انتظار";
-          const statusClass = taken ? "status-taken" : dose.time < time ? "status-overdue" : "";
-          const action = taken ? "لغو ثبت مصرف" : "ثبت مصرف";
-          return `<article class="dose-row${taken ? " is-taken" : ""}">
+          const { med } = dose;
+          const diff = minutesOf(dose.time) - current;
+          const late = !dose.taken && (relation === "past" || (relation === "today" && diff < 0));
+          const due = !dose.taken && relation === "today" && diff >= 0 && diff <= 5;
+          const status = dose.taken ? "مصرف‌شده" : late ? "ثبت نشده" : due ? "وقت مصرف" : "در انتظار";
+          const classes = ["dose", dose.taken && "is-taken", late && "is-late", due && "is-due", animateList && "enter"].filter(Boolean).join(" ");
+          const action = dose.taken ? "لغو ثبت مصرف" : "ثبت مصرف";
+          return `<article class="${classes}" style="--i:${order++}">
             <time class="dose-time" datetime="${dose.time}">${fa(dose.time)}</time>${medIcon(med)}
-            <div class="dose-copy"><h3 class="dose-name">${escape(med.name)}</h3>
-              <p class="dose-meta">${med.dosage ? escape(med.dosage) + " · " : ""}<span class="dose-status ${statusClass}">${status}</span></p>
+            <div class="dose-copy"><h4 class="dose-name">${escape(med.name)}</h4>
+              <p class="dose-meta">${med.dosage ? `<span>${escape(med.dosage)}</span>` : ""}<span class="dose-status">${status}</span></p>
               ${med.notes ? `<p class="dose-note">${escape(med.notes)}</p>` : ""}
             </div>
-            <button type="button" class="icon-button dose-check" data-dose="${escape(dose.key)}" aria-pressed="${taken}"
-              aria-label="مصرف ${escape(med.name)}، ${fa(dose.time)}" title="${action}">${icon("check")}</button>
+            <button type="button" class="dose-check${dose.key === poppedKey ? " pop" : ""}" data-dose="${escape(dose.key)}" aria-pressed="${dose.taken}"
+              ${relation === "future" ? "disabled" : ""} aria-label="${action}: ${escape(med.name)}، ساعت ${fa(dose.time)}">${CHECK_SVG}</button>
           </article>`;
         }).join("")}</section>`;
     }).join("");
@@ -213,52 +361,55 @@ function renderSchedule(doses, now) {
 }
 
 function renderToday(now = new Date()) {
-  const doses = dosesFor(now);
-  const taken = doses.filter(dose => dose.taken).length;
-  const percent = doses.length ? Math.round(taken / doses.length * 100) : 0;
-  const progress = get("progress-ring");
-  progress.style.setProperty("--progress", percent + "%");
-  progress.setAttribute("aria-valuenow", percent);
-  get("progress-percent").textContent = fa(percent) + "٪";
-  get("progress-summary").textContent = `${fa(taken)} از ${fa(doses.length)} نوبت ثبت شد`;
-  get("total-done").textContent = fa(taken);
-  get("total-remaining").textContent = fa(doses.length - taken);
-  renderNext(doses, now);
-  renderSchedule(doses, now);
+  if (selectedDay === dateKey(now)) selectedDay = null;
+  const date = selectedDay ? parseDay(selectedDay) : now;
+  renderWeek(now);
+  renderHero(now);
+  renderProgress(date, now);
+  renderSchedule(date, now);
+  animateList = false;
+  poppedKey = null;
 }
 
 function renderMeds() {
   const list = get("med-list");
   if (!meds.length) {
-    list.innerHTML = `<div class="panel empty-state med-empty"><span class="empty-icon" data-icon="pill" aria-hidden="true">${svg(ICONS.pill)}</span>
+    list.innerHTML = `<div class="empty med-empty">${emptyArt()}
       <h2>هنوز دارویی اضافه نشده</h2><p>دارو و زمان مصرفش را ثبت کن تا به برنامهٔ روزانه‌ات اضافه شود.</p>
       <button class="button button-primary" type="button" data-open="med">${icon("plus")}افزودن اولین دارو</button></div>`;
     return;
   }
 
-  list.innerHTML = meds.map(med => {
+  list.innerHTML = meds.map((med, index) => {
     const days = daysOf(med);
     const daysText = days.length === 7 ? "هر روز" : DAYS.filter(([day]) => days.includes(day)).map(([, , title]) => title).join("، ");
     const times = timesOf(med);
-    return `<article class="panel med-card">
-      <div class="med-card-head">${medIcon(med)}<div class="dose-copy">
-        <h2>${escape(med.name)}</h2><p class="dose-meta">${med.dosage ? escape(med.dosage) + " · " : ""}${daysText}</p>
-      </div></div>
-      <div class="med-times">${times.map(time => `<time class="time-tag" dir="ltr" datetime="${time}">${fa(time)}</time>`).join("")}</div>
-      ${med.notes ? `<p class="med-notes">${escape(med.notes)}</p>` : ""}
-      <div class="med-card-footer">
-        <button class="button button-outline" type="button" data-edit="${escape(med.id)}">${icon("edit")}ویرایش</button>
-        <button class="icon-button danger-icon" type="button" data-delete="${escape(med.id)}" aria-label="حذف ${escape(med.name)}">${icon("trash")}</button>
+    const color = validColor(med.color) ? med.color : COLORS[0][0];
+    const shape = SHAPES.find(([value]) => value === med.shape)?.[1] || "قرص";
+    return `<article class="card med-card" style="--i:${index};--med-color:${color}">
+      <div class="med-head">${medIcon(med)}
+        <div class="med-title"><h2>${escape(med.name)}</h2><p>${med.dosage ? escape(med.dosage) : shape}</p></div>
+        <div class="med-actions">
+          <button class="mini-button" type="button" data-edit="${escape(med.id)}" aria-label="ویرایش ${escape(med.name)}">${icon("edit")}</button>
+          <button class="mini-button danger" type="button" data-delete="${escape(med.id)}" aria-label="حذف ${escape(med.name)}">${icon("trash")}</button>
+        </div>
       </div>
+      <div class="med-times">${times.map(time => `<time class="time-tag" datetime="${time}">${icon("clock")}<bdi>${fa(time)}</bdi></time>`).join("")}</div>
+      <div class="med-days" role="img" aria-label="روزهای مصرف: ${daysText}">${DAYS.map(([day, short]) =>
+        `<span class="${days.includes(day) ? "on" : ""}">${short}</span>`).join("")}</div>
+      ${med.notes ? `<p class="med-notes">${icon("note")}<span>${escape(med.notes)}</span></p>` : ""}
     </article>`;
-  }).join("");
+  }).join("") + `<button class="add-card" type="button" data-open="med" style="--i:${meds.length}">${icon("plus")}افزودن داروی جدید</button>`;
 }
 
 function renderHeading(now = new Date()) {
-  get("page-title").textContent = view === "meds" ? "داروهای من" : "برنامهٔ امروز";
-  get("page-context").innerHTML = view === "meds" ?
-    `${icon("pill")}${fa(meds.length)} داروی ثبت‌شده` :
-    `${icon("calendar")}<time datetime="${dateKey(now)}">${dateFormat.format(now)}</time>`;
+  if (view === "meds") {
+    get("page-title").textContent = "داروهای من";
+    get("page-context").innerHTML = `${icon("pill")}<span>${meds.length ? fa(meds.length) + " داروی ثبت‌شده" : "فهرست داروها"}</span>`;
+  } else {
+    get("page-title").textContent = greeting(now);
+    get("page-context").innerHTML = `${icon("calendar")}<time datetime="${dateKey(now)}">${dateFormat.format(now)}</time>`;
+  }
 }
 
 function renderData(now = new Date()) {
@@ -270,6 +421,7 @@ function renderData(now = new Date()) {
 function navigate() {
   const nextView = location.hash === "#meds" ? "meds" : "today";
   if (view === nextView) return;
+  const first = view === undefined;
   view = nextView;
   get("view-today").hidden = view !== "today";
   get("view-meds").hidden = view !== "meds";
@@ -278,22 +430,119 @@ function navigate() {
     else link.removeAttribute("aria-current");
   });
   renderHeading();
+  if (view === "meds") {
+    renderMeds();
+  } else {
+    animateList = true;
+    if (!first) renderToday();
+  }
+  if (!first) window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function celebrate() {
+  if (reduceMotion.matches) return;
+  const colors = ["#7c5cff", "#ff8fa3", "#ffc56e", "#3ad3a0", "#6aa8ff", "#d64fa0"];
+  const layer = document.createElement("div");
+  layer.className = "confetti";
+  layer.setAttribute("aria-hidden", "true");
+  layer.innerHTML = Array.from({ length: 34 }, (_, index) => {
+    const x = (Math.random() * 2 - 1) * 46;
+    const y = -(22 + Math.random() * 40);
+    const rotate = Math.random() * 720 - 360;
+    return `<i style="--x:${x.toFixed(1)}vw;--y:${y.toFixed(1)}vh;--r:${rotate.toFixed(0)}deg;--d:${Math.round(Math.random() * 140)}ms;--c:${colors[index % colors.length]}"></i>`;
+  }).join("");
+  document.body.append(layer);
+  setTimeout(() => layer.remove(), 1900);
 }
 
 function toggleDose(key) {
   const now = new Date();
-  if (!dosesFor(now).some(dose => dose.key === key)) return;
+  const day = key.split("|")[0];
+  if (day > dateKey(now)) return;
+  const date = parseDay(day);
+  if (!dosesFor(date).some(dose => dose.key === key)) return;
   const next = loadLog();
   const wasTaken = Boolean(next[key]);
   if (wasTaken) delete next[key];
   else next[key] = Date.now();
   if (!write(LOG_KEY, next)) {
-    showToast("ثبت مصرف ممکن نشد. فضای ذخیره‌سازی مرورگر را بررسی کن.");
+    showToast("ثبت مصرف ممکن نشد. فضای ذخیره‌سازی مرورگر را بررسی کن.", null);
     return;
   }
   log = next;
+  poppedKey = wasTaken ? null : key;
   renderToday(now);
-  showToast(wasTaken ? "ثبت مصرف لغو شد" : "مصرف ثبت شد");
+  const doses = dosesFor(date);
+  if (!wasTaken && doses.every(dose => dose.taken)) {
+    celebrate();
+    haptic([18, 60, 24]);
+    showToast("آفرین! همهٔ نوبت‌ها کامل شد", "sparkle");
+  } else {
+    haptic(wasTaken ? 8 : 14);
+    showToast(wasTaken ? "ثبت مصرف لغو شد" : "مصرف ثبت شد", wasTaken ? null : "check");
+  }
+}
+
+/* ---------- Bottom sheets ---------- */
+function openSheet(dialog) {
+  dialog.classList.remove("closing", "dragging");
+  dialog.style.removeProperty("--drag");
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeSheet(dialog) {
+  if (!dialog?.open || dialog.classList.contains("closing")) return;
+  if (reduceMotion.matches) {
+    dialog.close();
+    return;
+  }
+  dialog.classList.add("closing");
+  let timer;
+  const finish = event => {
+    if (event && event.target !== dialog) return;
+    dialog.removeEventListener("animationend", finish);
+    clearTimeout(timer);
+    if (!dialog.classList.contains("closing")) return;
+    dialog.classList.remove("closing", "dragging");
+    dialog.style.removeProperty("--drag");
+    dialog.close();
+  };
+  dialog.addEventListener("animationend", finish);
+  timer = setTimeout(finish, 420);
+}
+
+function enableSheetDrag(dialog) {
+  const grip = dialog.querySelector(".sheet-head");
+  let startY = null;
+  let lastY = 0;
+  let lastTime = 0;
+  let velocity = 0;
+  grip.addEventListener("pointerdown", event => {
+    if (event.target.closest("button")) return;
+    startY = lastY = event.clientY;
+    lastTime = event.timeStamp;
+    velocity = 0;
+    dialog.classList.add("dragging");
+    grip.setPointerCapture(event.pointerId);
+  });
+  grip.addEventListener("pointermove", event => {
+    if (startY === null) return;
+    const offset = Math.max(0, event.clientY - startY);
+    velocity = (event.clientY - lastY) / Math.max(1, event.timeStamp - lastTime);
+    lastY = event.clientY;
+    lastTime = event.timeStamp;
+    dialog.style.setProperty("--drag", offset + "px");
+  });
+  const end = event => {
+    if (startY === null) return;
+    const offset = Math.max(0, event.clientY - startY);
+    startY = null;
+    dialog.classList.remove("dragging");
+    if (offset > 110 || (offset > 30 && velocity > .55)) closeSheet(dialog);
+    else dialog.style.setProperty("--drag", "0px");
+  };
+  grip.addEventListener("pointerup", end);
+  grip.addEventListener("pointercancel", end);
 }
 
 function showDose(key) {
@@ -302,7 +551,7 @@ function showDose(key) {
   const button = [...get("dose-list").querySelectorAll("[data-dose]")].find(item => item.dataset.dose === key);
   if (button) {
     button.focus({ preventScroll: true });
-    button.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    button.scrollIntoView({ block: "center", behavior: reduceMotion.matches ? "instant" : "smooth" });
   }
 }
 
@@ -330,8 +579,8 @@ function openEditor(id) {
   get("interval-note").hidden = true;
   setFormError("");
   renderDraftOptions();
-  get("med-dialog").showModal();
-  get("med-dialog").querySelector(".dialog-body").scrollTop = 0;
+  openSheet(get("med-dialog"));
+  get("med-dialog").querySelector(".sheet-body").scrollTop = 0;
 }
 
 function renderDraftOptions() {
@@ -367,7 +616,10 @@ function setFormError(message) {
   const error = get("form-error");
   error.textContent = message;
   error.hidden = !message;
-  if (message) error.scrollIntoView({ block: "nearest" });
+  if (message) {
+    error.scrollIntoView({ block: "nearest" });
+    haptic([10, 40, 10]);
+  }
 }
 
 function addTimes(times) {
@@ -391,7 +643,7 @@ function previewTimes() {
   }).sort();
   get("interval-note").hidden = 24 % interval === 0;
   preview.innerHTML = `<p><bdi>${times.map(fa).join("، ")}</bdi></p>
-    <button class="button button-outline" type="button" data-use-times="${times.join(",")}">افزودن این ساعت‌ها</button>`;
+    <button class="button button-soft button-block" type="button" data-use-times="${times.join(",")}">${icon("plus")}افزودن این ساعت‌ها</button>`;
 }
 
 function saveEditor(event) {
@@ -432,8 +684,9 @@ function saveEditor(event) {
   }
   meds = next;
   restoreFocusId = existing?.id;
-  get("med-dialog").close();
+  closeSheet(get("med-dialog"));
   renderData();
+  haptic(14);
   showToast(existing ? "تغییرات دارو ذخیره شد" : "دارو اضافه شد");
   syncPush();
 }
@@ -443,7 +696,7 @@ function requestDelete(id) {
   if (!med) return;
   deleteId = id;
   get("delete-description").textContent = `«${med.name}» و یادآورهایش از برنامه حذف شوند؟`;
-  get("delete-dialog").showModal();
+  openSheet(get("delete-dialog"));
 }
 
 function deleteMed() {
@@ -453,10 +706,10 @@ function deleteMed() {
     return;
   }
   meds = next;
-  get("delete-dialog").close();
+  closeSheet(get("delete-dialog"));
   renderData();
-  document.querySelector(".add-button").focus();
-  showToast("دارو حذف شد");
+  document.querySelector(".dock-add").focus({ preventScroll: true });
+  showToast("دارو حذف شد", "trash");
   syncPush();
 }
 
@@ -468,9 +721,9 @@ function isInstalled() {
 function renderInstall() {
   const content = get("install-body");
   if (isInstalled()) {
-    content.innerHTML = "<p>برنامه روی دستگاه نصب شده است.</p>";
+    content.innerHTML = "<p>برنامه روی گوشی نصب شده است.</p>";
   } else if (deferredInstall) {
-    content.innerHTML = '<button class="button button-primary" id="install-now" type="button">نصب برنامه</button>';
+    content.innerHTML = '<p>با نصب، برنامه مثل یک اپ واقعی از صفحهٔ اصلی گوشی باز می‌شود.</p><button class="button button-primary" id="install-now" type="button">نصب برنامه</button>';
   } else if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
     content.innerHTML = '<p>این صفحه را در سافاری باز کن.</p><ol><li>در نوار مرورگر، دکمهٔ اشتراک‌گذاری را بزن.</li><li>گزینهٔ <bdi>Add to Home Screen</bdi> را انتخاب کن.</li></ol>';
   } else {
@@ -616,6 +869,7 @@ function tick() {
   const time = clockTime(now);
   if (reminderDate !== day) {
     notified.clear();
+    if (reminderDate) selectedDay = null;
     reminderDate = day;
   }
   if (lastMinute !== day + time) {
@@ -628,7 +882,7 @@ function tick() {
     if (dose.taken || dose.time !== time || notified.has(dose.key)) continue;
     notified.add(dose.key);
     const { med } = dose;
-    const body = [med.dosage, med.notes].filter(Boolean).join(" · ");
+    const body = [med.dosage, med.notes].filter(Boolean).join("، ");
     const tag = dose.key + "|notif";
     showNotification("وقت مصرف " + med.name, body, tag, tag).catch(() => notified.delete(dose.key));
   }
@@ -637,21 +891,31 @@ function tick() {
 document.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
-  const { open, edit, dose, showDose: showKey, day, color, shape, removeTime, useTimes } = button.dataset;
-  if (button.hasAttribute("data-close")) button.closest("dialog").close();
+  const { open, edit, dose, showDose: showKey, day, color, shape, removeTime, useTimes, selectDay } = button.dataset;
+  if (button.hasAttribute("data-close")) closeSheet(button.closest("dialog"));
   else if (open === "med" || edit) openEditor(edit);
   else if (open === "settings") {
     renderReminder();
-    get("settings-dialog").showModal();
+    openSheet(get("settings-dialog"));
   } else if (open === "install") {
     renderInstall();
-    get("install-dialog").showModal();
+    openSheet(get("install-dialog"));
   } else if (dose) toggleDose(dose);
-  else if (showKey) showDose(showKey);
+  else if (selectDay) {
+    const today = dateKey(new Date());
+    const next = selectDay === today ? null : selectDay;
+    if (next === selectedDay) return;
+    selectedDay = next;
+    animateList = true;
+    haptic(6);
+    renderToday();
+  } else if (showKey) showDose(showKey);
   else if (button.dataset.delete) requestDelete(button.dataset.delete);
   else if (button.dataset.filter) {
+    if (filter === button.dataset.filter) return;
     filter = button.dataset.filter;
-    renderSchedule(dosesFor(new Date()), new Date());
+    animateList = true;
+    renderToday();
   } else if (day !== undefined) {
     const value = Number(day);
     draft.days = draft.days.includes(value) ? draft.days.filter(item => item !== value) : [...draft.days, value];
@@ -675,11 +939,29 @@ document.addEventListener("click", event => {
   }
 });
 
-document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("click", event => {
-  if (event.target !== dialog) return;
-  const rect = dialog.getBoundingClientRect();
-  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
-}));
+document.querySelectorAll("dialog.sheet").forEach(dialog => {
+  enableSheetDrag(dialog);
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    closeSheet(dialog);
+  });
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeSheet(dialog);
+  });
+});
+
+const hero = get("hero");
+hero.addEventListener("pointermove", event => {
+  const rect = hero.getBoundingClientRect();
+  hero.style.setProperty("--gx", ((event.clientX - rect.left) / rect.width * 100).toFixed(1) + "%");
+  hero.style.setProperty("--gy", ((event.clientY - rect.top) / rect.height * 100).toFixed(1) + "%");
+});
+hero.addEventListener("pointerleave", () => {
+  hero.style.removeProperty("--gx");
+  hero.style.removeProperty("--gy");
+});
 
 get("med-dialog").addEventListener("close", () => {
   if (restoreFocusId) {
@@ -721,7 +1003,7 @@ window.addEventListener("beforeinstallprompt", event => {
 window.addEventListener("appinstalled", () => {
   deferredInstall = null;
   get("install-link").hidden = true;
-  get("install-dialog").close();
+  closeSheet(get("install-dialog"));
   showToast("برنامه نصب شد");
 });
 window.addEventListener("hashchange", navigate);
